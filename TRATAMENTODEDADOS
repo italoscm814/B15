@@ -1,0 +1,269 @@
+# --- ALGORITMO DE ANÁLISE DE TITULAÇÃO ---
+# COMO USAR:
+# 1. Carregue os pacotes e dados brutos previamente.
+# 2. Execute o script seção por seção.
+# -----------------------------------------------------------------
+# 1. BIBLIOTECAS NECESSÁRIAS
+# install.packages(c("readxl", "ggplot2", "zoo"))
+library(readxl)  # Ler arquivos Excel (.xlsx)
+library(ggplot2) # Produção de gráficos
+library(zoo)     # Para a função rollmean() (derivadas e suavização)
+
+# 4. Padronizar nomes das colunas (CRUCIAL para reusabilidade)
+names(TitulacaoHCl)[1] <- "Volume"
+names(TitulacaoHCl)[2] <- "pH"
+
+# -----------------------------------------------------------------
+# --- SEÇÃO 1: GRÁFICOS DE DADOS BRUTOS (SEM LIMPEZA) ---
+# Gáficos puros, sem filtros.
+# -----------------------------------------------------------------
+
+# --- 1A: Curva Sigmoide (V vs pH) ---
+grafico_sigmoide <- ggplot(TitulacaoHCl, aes(x = Volume, y = pH)) +    
+  geom_line(color = "black", linewidth = 1) +  # Linha conectando os pontos
+  labs(x = "Volume Adicionado (mL)",
+       y = "pH da Solução") +
+  theme_minimal() +
+  theme(plot.title = element_text(face = "bold"))
+
+print(grafico_sigmoide)
+
+#########################################################################
+# --- 1B: Primeira Derivada (ΔpH / ΔV) ---
+
+# 1. Calcular variações
+delta_V <- diff(TitulacaoHCl$Volume)
+delta_pH <- diff(TitulacaoHCl$pH)
+derivada_1_bruta <- delta_pH / delta_V
+
+# 2. Calcular V_médio (Eixo X)
+#    rollmean(k=2) calcula a média entre dois pontos consecutivos.
+v_medio_1 <- rollmean(TitulacaoHCl$Volume, k = 2)
+
+# 3. Criar data frame para a 1ª derivada
+dados_derivada1 <- data.frame(
+  V_medio = v_medio_1,
+  Derivada1 = derivada_1_bruta
+)
+
+# 4. Plotar o gráfico sem filtros.
+grafico_d1_bruto <- ggplot(dados_derivada1, aes(x = V_medio, y = Derivada1)) +
+  geom_line(color = "black", linewidth = 1) +
+  geom_point(color = "black") +
+  labs(x = "Volume Médio (mL)",
+       y = "ΔpH / ΔV") +
+  theme_minimal() +
+  theme(plot.title = element_text(face = "bold"))
+
+print(grafico_d1_bruto)
+# -----------------------------------------------------------------
+# --- SEÇÃO 2: MÉTODOS DE LIMPEZA DA 1ª DERIVADA (OPCIONAL) ---
+# -----------------------------------------------------------------
+
+# --- 2A: MÉTODO IQR (Remoção de Outliers) ---
+#    (Ideal para remover 1 ou 2 pontos que estão MUITO errados)
+
+# 1. Calcular Resíduos (o "ruído" dos dados originais)
+modelo_suave <- loess(pH ~ Volume, data = TitulacaoHCl, span = 0.5)
+TitulacaoHCl$residuos <- residuals(modelo_suave)
+
+# 2. Identificar outliers (ruído) com o método IQR
+outliers_iqr <- boxplot.stats(TitulacaoHCl$residuos)$out
+
+# 3. Criar um data frame original filtrado (sem o ruído)
+dados_originais_filtrados_iqr <- TitulacaoHCl[ !(TitulacaoHCl$residuos %in% outliers_iqr), ]
+removidos <- nrow(TitulacaoHCl) - nrow(dados_originais_filtrados_iqr)
+print(paste("Método IQR removeu", removidos, "pontos de ruído."))
+
+# 4. RECALCULAR a 1ª derivada, mas com os dados FILTRADOS
+delta_V_limpo_iqr <- diff(dados_originais_filtrados_iqr$Volume)
+delta_pH_limpo_iqr <- diff(dados_originais_filtrados_iqr$pH)
+derivada_1_limpa_iqr <- delta_pH_limpo_iqr / delta_V_limpo_iqr
+v_medio_1_limpo_iqr <- rollmean(dados_originais_filtrados_iqr$Volume, k = 2)
+
+dados_derivada1_limpa_iqr <- data.frame(
+  V_medio = v_medio_1_limpo_iqr,
+  Derivada1_Limpa = derivada_1_limpa_iqr
+)
+
+# 5. Plotar o gráfico limpo com IQR
+grafico_d1_iqr <- ggplot(dados_derivada1_limpa_iqr, aes(x = V_medio, y = Derivada1_Limpa)) +
+  geom_line(color = "black", linewidth = 0.5) +
+  geom_point(color = "black") +
+  labs(title = "Gráfico da 1ª Derivada (Filtrado com IQR)",
+       subtitle = "Gráfico após remover 'outliers' da curva original",
+       x = "Volume Médio (mL)",
+       y = "ΔpH / ΔV (Limpo)") +
+  theme_minimal() +
+  theme(plot.title = element_text(face = "bold"))
+
+print(grafico_d1_iqr)
+
+######################################################################################333
+# --- 2B: MÉTODO DA MÉDIA MÓVEL (Suavização de Ruído) ---
+
+# --- AJUSTE O 'k' AQUI ---
+# k=1: Sem suavização (igual ao gráfico 1B)
+# k=3: Suavização leve (bom começo)
+# k=5: Suavização mais forte
+k_suavizacao <- 1  # <- Mude aqui (sempre um número ímpar)
+
+# 1. Aplicar a Média Móvel (rollmean) nos dados da 1ª derivada BRUTA
+#    (Usamos 'dados_derivada1' da Seção 1B)
+dados_derivada1$Derivada_Suave <- rollmean(dados_derivada1$Derivada1,
+                                           k = k_suavizacao,
+                                           fill = NA,
+                                           align = "center")
+
+# 2. Plotar o gráfico suavizado
+grafico_d1_suave <- ggplot(dados_derivada1, aes(x = V_medio, y = Derivada_Suave)) +
+  geom_line(color = "black", linewidth = 0.5) +
+  geom_point(color = "red") +
+  labs(x = "Volume Médio (mL)",
+       y = "ΔpH / ΔV (Suavizado)") +
+  theme_minimal() +
+  theme(plot.title = element_text(face = "bold"))
+
+print(grafico_d1_suave)
+
+
+# -----------------------------------------------------------------
+# --- SEÇÃO 3: RESULTADO FINAL (DETERMINAÇÃO DO PONTO DE EQUIVALÊNCIA) ---
+# -----------------------------------------------------------------
+
+print("--- Resumo dos Pontos de Equivalência (PE) ---")
+
+# 1. Pelo PICO da 1ª Derivada BRUTA (Seção 1B)
+indice_pe_bruto <- which.max(dados_derivada1$Derivada1)
+volume_pe_bruto <- dados_derivada1$V_medio[indice_pe_bruto]
+print(paste("PE (1ª Derivada Bruta):", round(volume_pe_bruto, 3), "mL"))
+
+
+# 3. Pelo PICO da 1ª Derivada SUAVIZADA (Seção 2B)
+#    (Ignora os NAs das bordas)
+indice_pe_suave <- which.max(dados_derivada1$Derivada_Suave)
+volume_pe_suave <- dados_derivada1$V_medio[indice_pe_suave]
+print(paste("PE (1ª Derivada Suavizada com k=", k_suavizacao, "):", round(volume_pe_suave, 3), "mL"))
+
+####################################################################3
+# Calcular 2ª Derivada
+derivada_2_suave <- delta_derivada_1_suave / delta_v_medio_1_suave
+
+# 3. Calcular V_médio para a 2ª derivada (Eixo X)
+v_medio_2_suave <- rollmean(dados_d1_suave_limpos$V_medio, k = 2)
+
+# 4. Criar data frame para a 2ª derivada
+dados_derivada2_suave <- data.frame(
+  V_medio = v_medio_2_suave,
+  Derivada2 = derivada_2_suave
+)
+
+# 5. Encontrar o Ponto de Equivalência (Onde cruza o zero)
+#    Este 'which' agora deve encontrar APENAS UM ponto
+indice_pe_d2 <- which(diff(sign(dados_derivada2_suave$Derivada2)) != 0)
+
+# (Adiciona uma verificação de erro para caso não encontre nenhum cruzamento)
+if (length(indice_pe_d2) > 0) {
+  
+  # Pega o primeiro cruzamento (o correto)
+  indice_pe_d2 <- indice_pe_d2[1] 
+  
+  # Interpolar para achar o volume exato no cruzamento (xout = 0)
+  volume_pe_d2_interp <- approx(
+    x = dados_derivada2_suave$Derivada2[indice_pe_d2:(indice_pe_d2+1)],
+    y = dados_derivada2_suave$V_medio[indice_pe_d2:(indice_pe_d2+1)],
+    xout = 0
+  )$y
+  
+  print(paste("PE (2ª Derivada Suavizada):", round(volume_pe_d2_interp, 3), "mL"))
+  
+  subtitle_d2 <- paste("PE (Cruzamento) está em V =", round(volume_pe_d2_interp, 3), "mL")
+  
+} else {
+  print("ERRO: Não foi possível encontrar um cruzamento zero na 2ª derivada suavizada.")
+  subtitle_d2 <- "Não foi possível encontrar o cruzamento zero."
+}
+
+
+# 6. Plotar o gráfico (agora limpo)
+grafico_d2_suave <- ggplot(dados_derivada2_suave, aes(x = V_medio, y = Derivada2)) +
+  geom_line(color = "black", linewidth = 0.5) +
+  geom_point(color = "red") +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "red") + # Linha do zero
+  labs(title = "Gráfico da 2ª Derivada (Suavizada)",
+       subtitle = subtitle_d2,
+       x = "Volume Médio (mL)",
+       y = "Δ²pH / ΔV²") +
+  theme_minimal() +
+  theme(plot.title = element_text(face = "bold"))
+
+print(grafico_d2_suave)
+
+
+
+# 1. Encontra o ÍNDICE (número da linha) onde está o valor máximo da coluna Y
+indice_maximo <- which.max(dados_derivada2$Derivada2)
+
+# 2. Usa esse índice para "puxar" o valor correspondente da coluna X
+volume_do_maximo <- dados_derivada2$V_medio[indice_maximo]
+
+# 3. Imprime o resultado
+print(paste("O Ponto de Máximo (Pico) ocorre em X =", volume_do_maximo, "mL"))
+
+indice_min <- which.min(dados_derivada2$Derivada2)
+volume_do_minimo <- dados_derivada2$V_medio[indice_min]
+print(paste("O Ponto de Mínimo (Pico) ocorre em X =", volume_do_minimo, "mL"))
+######################################################################3
+# 1. Instalar o pacote (rode apenas uma vez)
+install.packages("pracma")
+
+# 2. Carregar o pacote na sua sessão
+library(pracma)
+
+# --- PASSO 1: Encontrar TODOS os Picos Locais ---
+
+# A função findpeaks() procura por "topos de montanha"
+# no seu eixo Y (Derivada1)
+# O resultado 'todos_os_picos' é uma matriz com os resultados.
+todos_os_picos <- findpeaks(dados_derivada1$Derivada1)
+
+# Se 'todos_os_picos' for nulo, nenhum pico foi encontrado.
+if (is.null(todos_os_picos)) {
+  
+  print("Nenhum pico local foi encontrado. Verifique seu gráfico.")
+  
+} else {
+  
+  # --- PASSO 2: Organizar os Picos Encontrados ---
+  
+  # Vamos converter a matriz de picos em um data.frame fácil de ler
+  # A Coluna 1 é a Altura (valor de Y)
+  # A Coluna 2 é o Índice (número da linha) onde o pico está
+  picos_df <- as.data.frame(todos_os_picos)
+  names(picos_df) <- c("Altura_Pico_Y", "Indice", "Inicio_Pico", "Fim_Pico")
+  
+  # --- PASSO 3: Ordenar os Picos por Altura ---
+  
+  # Ordena o data frame, do pico mais alto para o mais baixo
+  picos_ordenados <- picos_df[order(picos_df$Altura_Pico_Y, decreasing = TRUE), ]
+  
+  print("--- Picos Locais Encontrados (Ordenados por Altura) ---")
+  print(picos_ordenados)
+  
+  # --- PASSO 4: Encontrar os Volumes (Eixo X) Correspondentes ---
+  
+  # 1. Pega o ÍNDICE (linha) do pico mais alto (linha 1 do picos_ordenados)
+  indice_pico_1 <- picos_ordenados$Indice[1]
+  
+  # 2. Pega o ÍNDICE (linha) do segundo pico mais alto (linha 2)
+  indice_pico_2 <- picos_ordenados$Indice[2]
+  
+  # 3. Usa os índices para encontrar os volumes (Eixo X) no data frame original
+  volume_pico_1 <- dados_derivada1$V_medio[indice_pico_1]
+  volume_pico_2 <- dados_derivada1$V_medio[indice_pico_2]
+  
+  # 4. Imprime os resultados finais
+  print("--- Volumes dos Pontos de Equivalência ---")
+  print(paste("PICO 1 (O maior):", round(volume_pico_1, 3), "mL"))
+  print(paste("PICO 2 (O segundo maior):", round(volume_pico_2, 3), "mL"))
+}
